@@ -38,6 +38,12 @@ window.__ModuleLoader__.load({
       statusStopped: 'The agent browser is not running. Launch it to let the assistant browse.',
       profileLabel: 'Profile directory',
       portLabel: 'Debug port',
+      profileHint: 'Appears after the first launch: where the agent profile lives on disk.',
+      portHint: 'Appears after the first launch: the DevTools port the assistant connects to.',
+      emptyHint: 'Launch the browser — the profile folder and the debug port appear here.',
+      launchTitle: 'Start the agent Chrome with the saved profile and debug port',
+      refreshTitle: 'Re-read the launch status and check the browser again',
+      statusChipTitle: 'Agent browser state',
       pageHint: 'The window is an ordinary Chrome with its own profile. Sign-ins live on disk, so they survive restarts of both Chrome and DSH. Closing the window only removes the assistant’s access, not the sessions.',
       refresh: 'Check again',
       checking: 'Checking…',
@@ -45,7 +51,7 @@ window.__ModuleLoader__.load({
       profileSection: 'Profile and port',
       hintSection: 'How it works',
       launchHint: 'One click starts Chrome with the agent profile and the debug port. The assistant connects to that window.',
-      emptyValue: 'not available yet',
+      emptyValue: 'appears after launch',
     }
 
     const ru = {
@@ -61,6 +67,12 @@ window.__ModuleLoader__.load({
       statusStopped: 'Браузер агента не запущен. Запусти его, чтобы ассистент мог работать со страницами.',
       profileLabel: 'Каталог профиля',
       portLabel: 'Порт отладки',
+      profileHint: 'Появится после первого запуска: где на диске лежит профиль агента.',
+      portHint: 'Появится после первого запуска: порт DevTools, к которому подключается ассистент.',
+      emptyHint: 'Запустите браузер — каталог профиля и порт отладки появятся здесь.',
+      launchTitle: 'Запустить агентский Chrome с сохранённым профилем и портом отладки',
+      refreshTitle: 'Перечитать состояние и снова проверить браузер',
+      statusChipTitle: 'Состояние браузера агента',
       pageHint: 'Это обычный Chrome со своим профилем. Входы хранятся на диске и переживают перезапуск и Chrome, и DSH. Закрытие окна отнимает у ассистента доступ, но не сессии.',
       refresh: 'Проверить снова',
       checking: 'Проверяю…',
@@ -68,7 +80,7 @@ window.__ModuleLoader__.load({
       profileSection: 'Профиль и порт',
       hintSection: 'Как это работает',
       launchHint: 'Один клик поднимает Chrome с профилем агента и портом отладки — ассистент подключается к этому окну.',
-      emptyValue: 'пока нет данных',
+      emptyValue: 'появятся после запуска',
     }
 
     let translate = key => key
@@ -229,6 +241,8 @@ window.__ModuleLoader__.load({
         lineHeight: 1.45,
         color: 'var(--dsw-alias-label-secondary)',
         maxWidth: '64ch',
+        textAlign: 'justify',
+        hyphens: 'auto',
         display: '-webkit-box',
         WebkitLineClamp: 2,
         WebkitBoxOrient: 'vertical',
@@ -275,8 +289,8 @@ window.__ModuleLoader__.load({
         color: 'var(--dsw-alias-label-primary)',
       },
       stripe: { flex: 'none', width: 3, height: 14, borderRadius: 2, background: ACCENT },
-      statusText: { margin: 0, fontSize: 12.5, lineHeight: 1.5, color: 'var(--dsw-alias-label-secondary)' },
-      hint: { margin: 0, fontSize: 12, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary)' },
+      statusText: { margin: 0, fontSize: 12.5, lineHeight: 1.5, color: 'var(--dsw-alias-label-secondary)', textAlign: 'justify', hyphens: 'auto' },
+      hint: { margin: 0, fontSize: 12, lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary)', textAlign: 'justify', hyphens: 'auto' },
       row: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', minWidth: 0 },
       rowFoot: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', minWidth: 0, marginTop: 'auto' },
       primary: {
@@ -400,6 +414,8 @@ window.__ModuleLoader__.load({
         {
           type: 'button',
           'data-browser-launcher': 'card',
+          title: t('launchTitle'),
+          'aria-label': t('launchTitle'),
           onClick: () => {
             if (!busy) void launch()
           },
@@ -429,7 +445,7 @@ window.__ModuleLoader__.load({
         'div',
         { style: S.field },
         h('span', { style: S.fieldLabel }, props.label),
-        h('span', { style: S.fieldValue }, props.value),
+        h('span', { style: S.fieldValue, title: props.title ?? undefined }, props.value),
       )
     }
 
@@ -440,9 +456,11 @@ window.__ModuleLoader__.load({
     function launchSettings(t, launcher) {
       const { phase, status, message, launch } = launcher
       const busy = phase === 'starting'
-      const profileValue =
-        status?.profileDir === undefined || status?.profileDir === '' ? t('emptyValue') : String(status.profileDir)
-      const portValue = status?.port === undefined || status?.port === null ? t('emptyValue') : String(status.port)
+      const profileEmpty = status?.profileDir === undefined || status?.profileDir === ''
+      const portEmpty = status?.port === undefined || status?.port === null
+      const profileValue = profileEmpty ? t('emptyValue') : String(status.profileDir)
+      const portValue = portEmpty ? t('emptyValue') : String(status.port)
+      const empty = profileEmpty || portEmpty
       return [
         h(
           'div',
@@ -463,6 +481,8 @@ window.__ModuleLoader__.load({
                   type: 'button',
                   style: S.primary,
                   'data-dsh-bl-primary': 'launch',
+                  title: t('launchTitle'),
+                  'aria-label': t('launchTitle'),
                   disabled: busy,
                   onClick: () => {
                     void launch()
@@ -477,8 +497,9 @@ window.__ModuleLoader__.load({
             { style: S.section, 'data-dsh-bl-card': 'profile' },
             h('div', { style: S.sectionTitle }, h('span', { style: S.stripe }), t('profileSection')),
             h('div', { style: DIVIDER }),
-            h(Field, { label: t('profileLabel'), value: profileValue }),
-            h(Field, { label: t('portLabel'), value: portValue }),
+            h(Field, { label: t('profileLabel'), value: profileValue, title: t('profileHint') }),
+            h(Field, { label: t('portLabel'), value: portValue, title: t('portHint') }),
+            empty ? h('p', { style: S.hint, 'data-dsh-bl-empty': 'profile' }, t('emptyHint')) : null,
           ),
         ),
         h(
@@ -490,11 +511,46 @@ window.__ModuleLoader__.load({
       ]
     }
 
+    /** Правая часть шапки: статус-чип и secondary 32 px «Проверить снова». */
+    function headerActions(t, phase, readStatus, busy = false, marker = 'actions') {
+      return h(
+        'div',
+        { style: S.actions, 'data-dsh-bl-actions': marker },
+        h(
+          'span',
+          {
+            style: { ...S.chip, ...S.chipTones[phaseTone(phase)] },
+            'data-dsh-bl-chip': 'status',
+            role: 'status',
+            title: t('statusChipTitle'),
+          },
+          h('span', { style: S.dot }),
+          phaseLabel(phase, t),
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            style: S.refresh,
+            'data-dsh-bl-refresh': 'refresh',
+            disabled: busy,
+            title: t('refreshTitle'),
+            'aria-label': t('refreshTitle'),
+            onClick: () => {
+              void readStatus()
+            },
+          },
+          h('span', { 'aria-hidden': true, style: { fontSize: 14, lineHeight: 1 } }, '↻'),
+          h('span', null, busy ? t('checking') : t('refresh')),
+        ),
+      )
+    }
+
     /** Страница типа: статус, кнопка, профиль, порт и подсказка. */
     function LauncherPage() {
       const t = (key) => translate(key)
       const launcher = useLauncher()
-      const { phase, readStatus } = launcher
+      const { phase } = launcher
       const busy = phase === 'starting'
 
       return h(
@@ -511,32 +567,7 @@ window.__ModuleLoader__.load({
             h('h1', { style: S.heading }, t('type.label')),
             h('p', { style: S.subtitle }, t('description')),
           ),
-          h(
-            'div',
-            { style: S.actions, 'data-dsh-bl-actions': 'actions' },
-            h(
-              'span',
-              { style: { ...S.chip, ...S.chipTones[phaseTone(phase)] }, 'data-dsh-bl-chip': 'status', role: 'status' },
-              h('span', { style: S.dot }),
-              phaseLabel(phase, t),
-            ),
-            h(
-              'button',
-              {
-                type: 'button',
-                style: S.refresh,
-                'data-dsh-bl-refresh': 'refresh',
-                disabled: busy,
-                title: t('refresh'),
-                'aria-label': t('refresh'),
-                onClick: () => {
-                  void readStatus()
-                },
-              },
-              h('span', { 'aria-hidden': true, style: { fontSize: 14, lineHeight: 1 } }, '↻'),
-              h('span', null, busy ? t('checking') : t('refresh')),
-            ),
-          ),
+          headerActions(t, phase, launcher.readStatus, busy),
         ),
         ...launchSettings(t, launcher),
       )
@@ -594,6 +625,7 @@ window.__ModuleLoader__.load({
     function PluginPanelPage() {
       const t = (key) => translate(key)
       const launcher = useLauncher()
+      const busy = launcher.phase === 'starting'
       return h(
         'div',
         { style: PANEL_SCROLL, 'data-dsh-bl-panel': 'panel' },
@@ -615,6 +647,7 @@ window.__ModuleLoader__.load({
               h('h1', { style: S.heading }, t('type.label')),
               h('p', { style: S.subtitle }, t('description')),
             ),
+            headerActions(t, launcher.phase, launcher.readStatus, busy, 'panel-actions'),
           ),
           ...launchSettings(t, launcher),
         ),

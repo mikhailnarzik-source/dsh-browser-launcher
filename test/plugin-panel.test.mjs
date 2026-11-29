@@ -113,6 +113,12 @@ function createHarness() {
 
 function walk(node, visit) {
   if (node === null || node === undefined || typeof node !== 'object') return
+  // Функциональные компоненты (Field, Icon, карточка запуска) раскрываем так же,
+  // как это сделал бы React: иначе их разметка не видна проверкам.
+  if (typeof node.type === 'function') {
+    walk(node.type({ ...(node.props ?? {}), children: node.children }), visit)
+    return
+  }
   visit(node)
   for (const child of node.children ?? []) {
     if (Array.isArray(child)) for (const item of child) walk(item, visit)
@@ -186,6 +192,50 @@ test('main-панель plugin-browser: только настройки, без 
   assert.match(text, /Запуск/, 'карточка запуска')
   assert.match(text, /Профиль и порт/, 'карточка профиля и порта')
   assert.match(text, /Как это работает/, 'карточка подсказки')
+
+  app.dispose()
+})
+
+test('main-панель: статус-чип, «Проверить снова» 32 px и подсказки «Профиль/Порт»', () => {
+  windowStub.localStorage = createStorage()
+  const app = createHarness()
+  app.apply()
+
+  const page = panelOf(app).component({})
+
+  // №30: в шапке main-панели есть статус-чип и secondary 32 px «Проверить снова».
+  const chips = findAll(page, (node) => node?.props?.['data-dsh-bl-chip'] === 'status')
+  assert.equal(chips.length, 1, 'в шапке панели один статус-чип')
+  assert.equal(chips[0].props.style.height, 32, 'чип — 32 px')
+  assert.equal(chips[0].props.style.borderRadius, 10, 'чип — не пилюля, radius 10')
+  const refresh = findAll(page, (node) => node?.props?.['data-dsh-bl-refresh'] === 'refresh')
+  assert.equal(refresh.length, 1, 'кнопка «Проверить снова» в шапке панели')
+  assert.equal(refresh[0].props.style.height, 32, 'кнопка в шапке — 32 px')
+  assert.equal(refresh[0].props.style.background, 'transparent', 'secondary-кнопка')
+  assert.equal(typeof refresh[0].props.title, 'string')
+  assert.match(refresh[0].props.title, /снова/i, 'подсказка объясняет перечитывание статуса')
+  assert.equal(typeof refresh[0].props.onClick, 'function', 'проверка подключена')
+
+  // №31: «Профиль»/«Порт отладки» не молчат про пустоту.
+  const fields = findAll(page, (node) => node?.props?.style?.wordBreak === 'break-all')
+  assert.equal(fields.length, 2, 'две строки значений: профиль и порт')
+  for (const field of fields) {
+    assert.equal(typeof field.props.title, 'string')
+    assert.match(field.props.title, /появится после первого запуска/i)
+  }
+  const emptyHint = findAll(page, (node) => node?.props?.['data-dsh-bl-empty'] === 'profile')
+  assert.equal(emptyHint.length, 1, 'подсказка «Запустите браузер» на месте')
+  assert.match(textOf(emptyHint[0]), /Запустите браузер — .*появятся здесь/)
+
+  // №37: у основных действий есть title.
+  const launch = findAll(page, (node) => node?.props?.['data-dsh-bl-primary'] === 'launch')
+  assert.equal(launch.length, 1)
+  assert.match(launch[0].props.title, /Запустить агентский Chrome/)
+
+  // №38: длинные подсказки выровнены по ширине.
+  const justified = findAll(page, (node) => node?.props?.style?.textAlign === 'justify')
+  assert.ok(justified.length >= 3, `выровнено по ширине блоков: ${justified.length}`)
+  for (const node of justified) assert.equal(node.props.style.hyphens, 'auto')
 
   app.dispose()
 })
