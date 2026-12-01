@@ -22,7 +22,7 @@ const PACKAGE = JSON.parse(await readFile(new URL('../package.json', import.meta
 
 const PLUGIN = "dsh-browser-launcher"
 const PACKAGE_NAME = PACKAGE.name
-const VERSION = "1.0.11"
+const VERSION = "1.0.12"
 const ROOT_SELECTOR = "[data-dsh-bl-page]"
 const ARCH = "root"
 const HAS_DETAIL = true
