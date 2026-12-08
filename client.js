@@ -407,7 +407,8 @@ window.__ModuleLoader__.load({
       const busy = phase === 'starting'
       const title = typeof props?.title === 'string' && props.title !== '' ? props.title : t('title')
       const description = typeof props?.description === 'string' ? props.description : t('description')
-      const suffix = phase === 'failed' && message !== '' ? ` · ${message}` : ''
+      const suffix = phase === 'failed' && message !== '' ? ` · ${message}` : '';
+  const descriptionStyle = phase === 'failed' ? { ...S.description, whiteSpace: 'normal', overflow: 'visible', textOverflow: 'clip' } : S.description;
 
       return h(
         'button',
@@ -421,14 +422,14 @@ window.__ModuleLoader__.load({
           },
           onMouseEnter: () => setHover(true),
           onMouseLeave: () => setHover(false),
-          style: hover ? { ...S.card, background: 'rgba(127,127,127,0.10)' } : S.card,
+          style: hover ? { ...S.card, background: 'var(--dsw-alias-interactive-bg-hover)' } : S.card,
         },
         h('span', { style: S.icon }, h(Icon, { size: 26 })),
         h(
           'span',
           { style: S.text },
           h('span', { style: S.title }, title),
-          h('span', { style: S.description }, `${description}${suffix}`),
+          h('span', { style: descriptionStyle }, `${description}${suffix}`),
         ),
         h(
           'span',
