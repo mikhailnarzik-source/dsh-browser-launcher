@@ -36,6 +36,9 @@ window.__ModuleLoader__.load({
       failed: 'Launch failed',
       statusRunning: 'The agent browser is running — the assistant can see the window.',
       statusStopped: 'The agent browser is not running. Launch it to let the assistant browse.',
+      statusStarting: 'Launching Chrome and waiting for the debug port…',
+      statusFailed: 'The browser did not start. Read the error below and try again.',
+      failedHint: 'Could not launch the browser. Check that Chrome is installed and try again.',
       profileLabel: 'Profile directory',
       portLabel: 'Debug port',
       profileHint: 'Appears after the first launch: where the agent profile lives on disk.',
@@ -65,6 +68,9 @@ window.__ModuleLoader__.load({
       failed: 'Не удалось',
       statusRunning: 'Браузер агента запущен — ассистент видит окно.',
       statusStopped: 'Браузер агента не запущен. Запусти его, чтобы ассистент мог работать со страницами.',
+      statusStarting: 'Запускаю Chrome и жду порт отладки…',
+      statusFailed: 'Браузер не запустился. Прочитайте ошибку ниже и попробуйте ещё раз.',
+      failedHint: 'Не удалось запустить браузер. Проверьте, что Chrome установлен, и попробуйте снова.',
       profileLabel: 'Каталог профиля',
       portLabel: 'Порт отладки',
       profileHint: 'Появится после первого запуска: где на диске лежит профиль агента.',
@@ -331,6 +337,7 @@ window.__ModuleLoader__.load({
       '[data-dsh-bl-primary]:hover:not(:disabled){background:color-mix(in srgb, var(--dsw-alias-brand-primary) 28%, transparent) !important}' +
       '[data-dsh-bl-refresh]:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover) !important}' +
       '[data-dsh-bl-primary]:focus-visible,[data-dsh-bl-refresh]:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}' +
+      '[data-browser-launcher]:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}' +
       '[data-dsh-bl-primary]:disabled,[data-dsh-bl-refresh]:disabled{opacity:0.55;cursor:default}' +
       '@media (max-width: 900px){' +
       '[data-dsh-bl-page]{padding:20px 20px 36px !important}' +
@@ -373,7 +380,7 @@ window.__ModuleLoader__.load({
           if (result?.ok === true && result?.running === true) setPhase('running')
           else {
             setPhase('failed')
-            setMessage(String(result?.message ?? 'start failed'))
+            setMessage(String(result?.message ?? translate('failedHint')))
           }
         } catch (cause) {
           setPhase('failed')
@@ -470,9 +477,15 @@ window.__ModuleLoader__.load({
             'section',
             { style: S.section, 'data-dsh-bl-card': 'launch' },
             h('div', { style: S.sectionTitle }, h('span', { style: S.stripe }), t('launchSection')),
-            h('p', { style: S.statusText }, phase === 'running' ? t('statusRunning') : t('statusStopped')),
+            h('p', { style: S.statusText }, phase === 'running'
+              ? t('statusRunning')
+              : phase === 'starting'
+                ? t('statusStarting')
+                : phase === 'failed'
+                  ? t('statusFailed')
+                  : t('statusStopped')),
             h('p', { style: S.hint }, t('launchHint')),
-            message === '' ? null : h('p', { style: S.error }, message),
+            message === '' ? null : h('p', { style: S.error, role: 'alert' }, message),
             h(
               'div',
               { style: S.rowFoot },

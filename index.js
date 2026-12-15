@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Host-часть `dsh-browser-launcher`.
  *
  * Поднимает агентский Chrome — обычный процесс со своим каталогом профиля и
@@ -29,6 +29,7 @@ const HOME_PAGE = 'https://www.google.com/'
 const START_TIMEOUT_MS = 30000
 const PORTS = [9222, 9223, 9224, 9225]
 const POLL_INTERVAL_MS = 400
+const MAX_DEVTOOLS_JSON_BYTES = 64 * 1024
 
 /** Путь к Chrome: первый существующий кандидат. */
 function findChrome() {
@@ -78,37 +79,37 @@ async function probeChrome(port) {
   try {
     const response = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(900) })
     if (!response.ok) return false
-    const payload = await response.json()
+    const declared = Number(response.headers.get('content-length') ?? '')
+    if (Number.isFinite(declared) && declared > MAX_DEVTOOLS_JSON_BYTES) return false
+    const raw = await response.text()
+    if (raw.length > MAX_DEVTOOLS_JSON_BYTES) return false
+    const payload = JSON.parse(raw)
     return isAgentBrowserVersion(payload)
   } catch {
     return false
   }
 }
 
-/** Найти порт, на котором уже работает агентский Chrome. */
-async function findChromePort() {
-  for (const port of PORTS) {
-    if (await probeChrome(port)) return port
-  }
-  return null
-}
-
-/** Найти свободный порт из списка (не занятый ничем). */
-async function findFreePort() {
-  for (const port of PORTS) {
-    if (!(await probe(port))) return port
-  }
-  return null
-}
-
-/** Дождаться, пока Chrome откроет порт отладки. */
-async function waitForPort(port) {
-  const deadline = Date.now() + START_TIMEOUT_MS
+/** Дождаться, пока именно агентский Chrome откроет порт отладки. */
+async function waitForChrome(port, probeBrowser = probeChrome, timeoutMs = START_TIMEOUT_MS) {
+  const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    if (await probe(port)) return true
+    if (await probeBrowser(port)) return true
     await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS))
   }
   return false
+}
+
+/** Аргументы запуска: фиксированный localhost-порт отладки и профиль агента. */
+export function chromeArgs(dir, port, homePage = HOME_PAGE) {
+  return [
+    `--user-data-dir=${dir}`,
+    `--remote-debugging-port=${port}`,
+    '--remote-debugging-address=127.0.0.1',
+    '--no-first-run',
+    '--no-default-browser-check',
+    homePage,
+  ]
 }
 
 /**
@@ -118,19 +119,35 @@ async function waitForPort(port) {
  * @param port - порт отладки.
  * @returns pid запущенного процесса.
  */
-function launch(chromePath, dir, port) {
-  const args = [
-    `--user-data-dir=${dir}`,
-    `--remote-debugging-port=${port}`,
-    '--no-first-run',
-    '--no-default-browser-check',
-    HOME_PAGE,
-  ]
-  const child = spawn(chromePath, args, { detached: true, stdio: 'ignore', windowsHide: false })
-  child.unref()
-  const pid = child.pid ?? null
-  void appendLog('start', true, pid === null ? 'Chrome запущен' : `Chrome запущен, pid ${pid}`)
-  return pid
+export function launchChrome(chromePath, dir, port) {
+  return new Promise((resolve) => {
+    let child
+    try {
+      child = spawn(chromePath, chromeArgs(dir, port), { detached: true, stdio: 'ignore', windowsHide: false, shell: false })
+    } catch (error) {
+      resolve({ pid: null, error: error instanceof Error ? error.message : String(error) })
+      return
+    }
+    let settled = false
+    const finish = (value) => {
+      if (settled) return
+      settled = true
+      resolve(value)
+    }
+    // Без обработчика 'error' сбой spawn (нет файла, нет прав) ронял бы
+    // весь Host как uncaught exception.
+    child.once('error', (error) => {
+      void appendLog('start', false, `Chrome не запущен: ${error instanceof Error ? error.message : String(error)}`)
+      finish({ pid: null, error: error instanceof Error ? error.message : String(error) })
+    })
+    child.once('spawn', () => {
+      child.on('error', () => {})
+      child.unref()
+      const pid = child.pid ?? null
+      void appendLog('start', true, pid === null ? 'Chrome запущен' : `Chrome запущен, pid ${pid}`)
+      finish({ pid, error: null })
+    })
+  })
 }
 
 /** JSON-ответ для маршрута. */
@@ -156,61 +173,122 @@ async function appendLog(kind, ok, message) {
 }
 
 export function apply(ctx) {
-  const chromePath = findChrome()
-  const dir = profileDir()
+  const controller = createBrowserController()
 
   ctx.effect(() => {
     ctx.connection.fetch.register({
       path: STATUS_PATH,
       methods: ['POST'],
       requestBody: 'buffered',
-      fetch: async () => {
-        const chromePort = await findChromePort()
-        return json({
-          ok: true,
-          running: chromePort !== null,
-          port: chromePort ?? PORT,
-          profileDir: dir,
-          chromePath,
-        })
-      },
+      fetch: async () => json(await controller.status()),
     })
 
     ctx.connection.fetch.register({
       path: START_PATH,
       methods: ['POST'],
       requestBody: 'buffered',
-      fetch: async () => {
-        const chromePort = await findChromePort()
-        if (chromePort !== null) {
-          return json({ ok: true, running: true, already: true, port: chromePort, profileDir: dir, chromePath })
-        }
-        if (chromePath === '') {
-          return json({ ok: false, running: false, message: 'chrome.exe не найден в стандартных каталогах', chromePath })
-        }
-        const freePort = await findFreePort()
-        if (freePort === null) {
-          return json({
-            ok: false,
-            running: false,
-            message: `Порты ${PORTS.join(', ')} заняты другими приложениями — освободите один из них`,
-            chromePath,
-          })
-        }
-        try {
-          const pid = launch(chromePath, dir, freePort)
-          const running = await waitForPort(freePort)
-          return json({ ok: true, running, pid, port: freePort, profileDir: dir, chromePath })
-        } catch (error) {
-          return json({
-            ok: false,
-            running: false,
-            message: error instanceof Error ? error.message : String(error),
-            chromePath,
-          })
-        }
-      },
+      fetch: async () => json(await controller.start()),
     })
   }, 'dsh-browser-launcher: routes')
 }
 
+/**
+ * Контроллер запуска: один Chrome на все одновременные запросы, проверка
+ * окружения и понятные ошибки. Зависимости можно подменить в тестах.
+ */
+export function createBrowserController(options = {}) {
+  const chromePath = options.chromePath ?? findChrome()
+  const dir = options.dir ?? profileDir()
+  const ports = options.ports ?? PORTS
+  const probeBrowser = options.probeChrome ?? probeChrome
+  const probePort = options.probe ?? probe
+  const launch = options.launch ?? launchChrome
+  const timeoutMs = options.timeoutMs ?? START_TIMEOUT_MS
+  let starting = null
+
+  const findRunningPort = async () => {
+    for (const port of ports) {
+      if (await probeBrowser(port)) return port
+    }
+    return null
+  }
+  const findFree = async () => {
+    for (const port of ports) {
+      if (!(await probePort(port))) return port
+    }
+    return null
+  }
+
+  const status = async () => {
+    const chromePort = await findRunningPort()
+    return {
+      ok: true,
+      running: chromePort !== null,
+      port: chromePort ?? PORT,
+      profileDir: dir,
+      chromePath,
+    }
+  }
+
+  const doStart = async () => {
+    const chromePort = await findRunningPort()
+    if (chromePort !== null) {
+      return { ok: true, running: true, already: true, port: chromePort, profileDir: dir, chromePath }
+    }
+    if (chromePath === '') {
+      return { ok: false, running: false, message: 'chrome.exe не найден в стандартных каталогах', chromePath }
+    }
+    const freePort = await findFree()
+    if (freePort === null) {
+      return {
+        ok: false,
+        running: false,
+        message: `Порты ${ports.join(', ')} заняты другими приложениями — освободите один из них`,
+        chromePath,
+      }
+    }
+    try {
+      const launched = await launch(chromePath, dir, freePort)
+      const pid = launched?.pid ?? null
+      if (launched?.error || pid === null) {
+        return {
+          ok: false,
+          running: false,
+          message: `не удалось запустить Chrome: ${launched?.error ?? 'процесс не создан'}`,
+          chromePath,
+          profileDir: dir,
+        }
+      }
+      const running = await waitForChrome(freePort, probeBrowser, timeoutMs)
+      if (!running) {
+        return {
+          ok: false,
+          running: false,
+          pid,
+          port: freePort,
+          message: 'Chrome запущен, но порт отладки не открылся за 30 с — возможно, Chrome не смог открыть профиль',
+          chromePath,
+          profileDir: dir,
+        }
+      }
+      return { ok: true, running: true, pid, port: freePort, profileDir: dir, chromePath }
+    } catch (error) {
+      return {
+        ok: false,
+        running: false,
+        message: error instanceof Error ? error.message : String(error),
+        chromePath,
+      }
+    }
+  }
+
+  // Повторный клик, пока первый запуск ещё идёт, ждёт тот же результат,
+  // а не запускает второй Chrome на тот же порт.
+  const start = () => {
+    if (starting !== null) return starting
+    starting = doStart().finally(() => { starting = null })
+    return starting
+  }
+
+  return { status, start }
+}
