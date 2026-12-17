@@ -213,3 +213,94 @@ test('client: ошибка запуска показывается челове�
   assert.ok(alert, 'ошибка объявляется через role=alert')
   assert.ok(texts(tree).join(' ').includes('statusFailed'), 'текст статуса при ошибке — человеческий')
 })
+
+async function mountClient(fetchImpl) {
+  hooks.length = 0
+  cursor = 0
+  const source = await readFile(join(ROOT, 'client.js'), 'utf8')
+  const captured = {}
+  const sandbox = {
+    window: {
+      __ModuleLoader__: { load: (options) => { captured.options = options } },
+      addEventListener() {},
+      removeEventListener() {},
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    },
+    console: { error() {}, warn() {}, log() {} },
+    fetch: fetchImpl,
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  const module = captured.options.factory((name) => {
+    if (name === 'react') return statefulReact
+    throw new Error(`неожиданный модуль ${name}`)
+  })
+  const registered = []
+  const dictionaries = {}
+  module.apply({
+    locale: {
+      register(_ns, maps) { Object.assign(dictionaries, maps) },
+      bind: () => (key) => key,
+    },
+    effect(callback) { callback(); return () => {} },
+    sidebarRightTabs: { register: () => () => {} },
+    slots: {
+      inject(_name, callback) { return callback() },
+      register(options, component) { registered.push({ options, component }); return () => {} },
+    },
+  })
+  const main = registered.find((entry) => entry.options.name === 'main')
+  return {
+    main,
+    registered,
+    dictionaries,
+    rerender: () => { cursor = 0; return render(main.component({})) },
+  }
+}
+
+test('client: сбой проверки статуса показывает failed, а успешная проверка очищает ошибку', async () => {
+  let statusMode = 'fail'
+  const { rerender } = await mountClient(async (path) => {
+    if (String(path).includes('/status')) {
+      if (statusMode === 'fail') throw new Error('probe-down')
+      return { ok: true, json: async () => ({ ok: true, running: false, port: 9222, profileDir: 'profile' }) }
+    }
+    throw new Error(`unexpected ${path}`)
+  })
+  let tree = rerender()
+  const statusChip = () => find(tree, (node) => node.props?.['data-dsh-bl-chip'] === 'status')[0]
+  const refreshButton = () => find(tree, (node) => node.props?.['data-dsh-bl-refresh'] === 'refresh')[0]
+  assert.deepEqual(texts(statusChip()), ['checking'], 'до ответа проверки — Checking…, а не Not running')
+  assert.equal(refreshButton().props.disabled, true, 'кнопка проверки заблокирована на время запроса')
+
+  refreshButton().props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  tree = rerender()
+  assert.deepEqual(texts(statusChip()), ['failed'], 'сбой проверки — failed, а не idle')
+  const alert = find(tree, (node) => node.props?.role === 'alert')[0]
+  assert.ok(alert, 'ошибка проверки объявляется через role=alert')
+  assert.match(texts(alert).join(' '), /probe-down/)
+  assert.equal(refreshButton().props.disabled, false, 'после проверки кнопка снова доступна')
+
+  statusMode = 'ok'
+  refreshButton().props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  tree = rerender()
+  assert.deepEqual(texts(statusChip()), ['idle'], 'успешная проверка показывает реальное состояние')
+  assert.equal(find(tree, (node) => node.props?.role === 'alert').length, 0, 'успешная проверка убирает прошлую ошибку')
+})
+
+test('client: карточка запуска объявляет статус и заблокирована во время проверки', async () => {
+  const context = await mountClient(async () => {
+    throw new Error('unexpected request')
+  })
+  const entry = context.registered.find((item) => item.options.name === 'sidebar.right.tab.guide.entry')
+  const card = render(entry.component({ title: 'Запустить браузер', description: 'Chrome' }))
+  assert.equal(card.type, 'button')
+  assert.equal(card.props.disabled, true, 'во время проверки карточка disabled')
+  assert.equal(card.props['aria-busy'], 'true', 'во время проверки карточка помечена aria-busy')
+  const chip = find(card, (node) => node.props?.['data-dsh-bl-chip'] === 'state')[0]
+  assert.ok(chip, 'статус-чип карточки на месте')
+  assert.equal(chip.props.role, 'status', 'статус карточки — role=status')
+  assert.equal(chip.props['aria-live'], 'polite', 'изменение статуса озвучивается')
+  assert.deepEqual(texts(chip), ['checking'])
+})

@@ -37,6 +37,7 @@ window.__ModuleLoader__.load({
       statusRunning: 'The agent browser is running — the assistant can see the window.',
       statusStopped: 'The agent browser is not running. Launch it to let the assistant browse.',
       statusStarting: 'Launching Chrome and waiting for the debug port…',
+      statusChecking: 'Checking whether the agent browser is running…',
       statusFailed: 'The browser did not start. Read the error below and try again.',
       failedHint: 'Could not launch the browser. Check that Chrome is installed and try again.',
       profileLabel: 'Profile directory',
@@ -69,6 +70,7 @@ window.__ModuleLoader__.load({
       statusRunning: 'Браузер агента запущен — ассистент видит окно.',
       statusStopped: 'Браузер агента не запущен. Запусти его, чтобы ассистент мог работать со страницами.',
       statusStarting: 'Запускаю Chrome и жду порт отладки…',
+      statusChecking: 'Проверяю, запущен ли браузер агента…',
       statusFailed: 'Браузер не запустился. Прочитайте ошибку ниже и попробуйте ещё раз.',
       failedHint: 'Не удалось запустить браузер. Проверьте, что Chrome установлен, и попробуйте снова.',
       profileLabel: 'Каталог профиля',
@@ -339,6 +341,7 @@ window.__ModuleLoader__.load({
       '[data-dsh-bl-primary]:focus-visible,[data-dsh-bl-refresh]:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}' +
       '[data-browser-launcher]:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}' +
       '[data-dsh-bl-primary]:disabled,[data-dsh-bl-refresh]:disabled{opacity:0.55;cursor:default}' +
+      '[data-browser-launcher]:disabled{opacity:0.55;cursor:default}' +
       '@media (max-width: 900px){' +
       '[data-dsh-bl-page]{padding:20px 20px 36px !important}' +
       '[data-dsh-bl-grid]{grid-template-columns:1fr !important}' +
@@ -355,15 +358,20 @@ window.__ModuleLoader__.load({
       const [phase, setPhase] = React.useState('unknown')
       const [status, setStatus] = React.useState(null)
       const [message, setMessage] = React.useState('')
+      const [checking, setChecking] = React.useState(true)
 
       const readStatus = React.useCallback(async () => {
+        setChecking(true)
         try {
           const result = await post(STATUS_PATH, {})
           setStatus(result)
+          setMessage('')
           setPhase(result?.running === true ? 'running' : 'idle')
         } catch (cause) {
           setMessage(String(cause?.message ?? cause))
-          setPhase('idle')
+          setPhase('failed')
+        } finally {
+          setChecking(false)
         }
       }, [])
 
@@ -388,20 +396,21 @@ window.__ModuleLoader__.load({
         }
       }, [])
 
-      return { phase, status, message, launch, readStatus }
+      return { phase, status, message, checking, launch, readStatus }
     }
 
-    function phaseLabel(phase, t) {
-      if (phase === 'running') return t('running')
+    function phaseLabel(phase, t, checking = false) {
       if (phase === 'starting') return t('starting')
+      if (checking) return t('checking')
+      if (phase === 'running') return t('running')
       if (phase === 'failed') return t('failed')
       return t('idle')
     }
 
     /** Тон статус-чипа по фазе: success/warn/error/muted. */
-    function phaseTone(phase) {
+    function phaseTone(phase, checking = false) {
+      if (phase === 'starting' || checking) return 'warn'
       if (phase === 'running') return 'ok'
-      if (phase === 'starting') return 'warn'
       if (phase === 'failed') return 'error'
       return 'muted'
     }
@@ -409,9 +418,9 @@ window.__ModuleLoader__.load({
     /** Карточка на странице «Старт»: клик по всей площади запускает браузер. */
     function LaunchCard(props) {
       const t = (key) => translate(key)
-      const { phase, message, launch } = useLauncher()
+      const { phase, message, checking, launch } = useLauncher()
       const [hover, setHover] = React.useState(false)
-      const busy = phase === 'starting'
+      const busy = phase === 'starting' || checking
       const title = typeof props?.title === 'string' && props.title !== '' ? props.title : t('title')
       const description = typeof props?.description === 'string' ? props.description : t('description')
       const suffix = phase === 'failed' && message !== '' ? ` · ${message}` : '';
@@ -424,6 +433,8 @@ window.__ModuleLoader__.load({
           'data-browser-launcher': 'card',
           title: t('launchTitle'),
           'aria-label': t('launchTitle'),
+          disabled: busy,
+          'aria-busy': busy ? 'true' : 'false',
           onClick: () => {
             if (!busy) void launch()
           },
@@ -440,9 +451,14 @@ window.__ModuleLoader__.load({
         ),
         h(
           'span',
-          { style: { ...S.chip, ...S.chipTones[phaseTone(phase)] }, 'data-dsh-bl-chip': 'state' },
+          {
+            style: { ...S.chip, ...S.chipTones[phaseTone(phase, checking)] },
+            'data-dsh-bl-chip': 'state',
+            role: 'status',
+            'aria-live': 'polite',
+          },
           h('span', { style: S.dot }),
-          phaseLabel(phase, t),
+          phaseLabel(phase, t, checking),
         ),
       )
     }
@@ -462,13 +478,23 @@ window.__ModuleLoader__.load({
      * страницы плагина (plugins.detail.section) и для своей main-панели.
      */
     function launchSettings(t, launcher) {
-      const { phase, status, message, launch } = launcher
-      const busy = phase === 'starting'
+      const { phase, status, message, checking, launch } = launcher
+      const launching = phase === 'starting'
+      const busy = launching || checking
       const profileEmpty = status?.profileDir === undefined || status?.profileDir === ''
       const portEmpty = status?.port === undefined || status?.port === null
       const profileValue = profileEmpty ? t('emptyValue') : String(status.profileDir)
       const portValue = portEmpty ? t('emptyValue') : String(status.port)
       const empty = profileEmpty || portEmpty
+      const statusCopy = phase === 'starting'
+        ? t('statusStarting')
+        : phase === 'failed'
+          ? t('statusFailed')
+          : checking
+            ? t('statusChecking')
+            : phase === 'running'
+              ? t('statusRunning')
+              : t('statusStopped')
       return [
         h(
           'div',
@@ -477,13 +503,7 @@ window.__ModuleLoader__.load({
             'section',
             { style: S.section, 'data-dsh-bl-card': 'launch' },
             h('div', { style: S.sectionTitle }, h('span', { style: S.stripe }), t('launchSection')),
-            h('p', { style: S.statusText }, phase === 'running'
-              ? t('statusRunning')
-              : phase === 'starting'
-                ? t('statusStarting')
-                : phase === 'failed'
-                  ? t('statusFailed')
-                  : t('statusStopped')),
+            h('p', { style: S.statusText }, statusCopy),
             h('p', { style: S.hint }, t('launchHint')),
             message === '' ? null : h('p', { style: S.error, role: 'alert' }, message),
             h(
@@ -502,7 +522,7 @@ window.__ModuleLoader__.load({
                     void launch()
                   },
                 },
-                busy ? t('starting') : t('launchAction'),
+                launching ? t('starting') : t('launchAction'),
               ),
             ),
           ),
@@ -526,20 +546,21 @@ window.__ModuleLoader__.load({
     }
 
     /** Правая часть шапки: статус-чип и secondary 32 px «Проверить снова». */
-    function headerActions(t, phase, readStatus, busy = false, marker = 'actions') {
+    function headerActions(t, phase, readStatus, busy = false, marker = 'actions', checking = false) {
+      const pending = busy || checking
       return h(
         'div',
         { style: S.actions, 'data-dsh-bl-actions': marker },
         h(
           'span',
           {
-            style: { ...S.chip, ...S.chipTones[phaseTone(phase)] },
+            style: { ...S.chip, ...S.chipTones[phaseTone(phase, checking)] },
             'data-dsh-bl-chip': 'status',
             role: 'status',
             title: t('statusChipTitle'),
           },
           h('span', { style: S.dot }),
-          phaseLabel(phase, t),
+          phaseLabel(phase, t, checking),
         ),
         h(
           'button',
@@ -547,7 +568,7 @@ window.__ModuleLoader__.load({
             type: 'button',
             style: S.refresh,
             'data-dsh-bl-refresh': 'refresh',
-            disabled: busy,
+            disabled: pending,
             title: t('refreshTitle'),
             'aria-label': t('refreshTitle'),
             onClick: () => {
@@ -555,7 +576,7 @@ window.__ModuleLoader__.load({
             },
           },
           h('span', { 'aria-hidden': true, style: { fontSize: 14, lineHeight: 1 } }, '↻'),
-          h('span', null, busy ? t('checking') : t('refresh')),
+          h('span', null, pending ? t('checking') : t('refresh')),
         ),
       )
     }
@@ -564,7 +585,7 @@ window.__ModuleLoader__.load({
     function LauncherPage() {
       const t = (key) => translate(key)
       const launcher = useLauncher()
-      const { phase } = launcher
+      const { phase, checking } = launcher
       const busy = phase === 'starting'
 
       return h(
@@ -581,7 +602,7 @@ window.__ModuleLoader__.load({
             h('h1', { style: S.heading }, t('type.label')),
             h('p', { style: S.subtitle }, t('description')),
           ),
-          headerActions(t, phase, launcher.readStatus, busy),
+          headerActions(t, phase, launcher.readStatus, busy, 'actions', checking),
         ),
         ...launchSettings(t, launcher),
       )
@@ -661,7 +682,7 @@ window.__ModuleLoader__.load({
               h('h1', { style: S.heading }, t('type.label')),
               h('p', { style: S.subtitle }, t('description')),
             ),
-            headerActions(t, launcher.phase, launcher.readStatus, busy, 'panel-actions'),
+            headerActions(t, launcher.phase, launcher.readStatus, busy, 'panel-actions', launcher.checking),
           ),
           ...launchSettings(t, launcher),
         ),
